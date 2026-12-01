@@ -8,6 +8,19 @@ Mini web local para el Scrum Master con tres pestañas:
 - **Planning:** techo de SP y compromiso conservador para el próximo sprint, a partir de un sprint de referencia y la disponibilidad del equipo.
 - **Sprint:** cycle time de las issues del equipo, totales del sprint, planificación inicial y cambios de scope, con datos reales de Jira.
 
+## Para quién es
+
+SM Dashboard está pensado para Scrum Masters que quieren usar datos de Jira en el planning, las reviews y las retrospectivas, sin montar hojas de cálculo a mano. Se ejecuta en tu propio equipo, lee de Jira y nunca escribe en él.
+
+El repositorio es de código abierto (ver [Licencia](#licencia)). Haz un fork y adáptalo a la forma de trabajar de tu equipo: ver [Personalizar para tu equipo](#personalizar-para-tu-equipo).
+
+## Capturas
+
+<!-- Captura pendiente: pestaña Velocidad (tabla de sprints con comprometido, alcance, entregado, devs y días-persona, más el gráfico). Guardar como docs/screenshots/velocity.png -->
+<!-- Captura pendiente: pestaña Planning (sprint de referencia, disponibilidad y panel de resultado). Guardar como docs/screenshots/planning.png -->
+<!-- Captura pendiente: pestaña Sprint (gráfico de cycle time y totales del sprint). Guardar como docs/screenshots/sprint-cycle-time.png -->
+<!-- Captura pendiente: pestaña Sprint (panel de cambios de scope). Guardar como docs/screenshots/sprint-scope-changes.png -->
+
 ## Requisitos
 
 - Node 18+ (el proyecto usa `fetch` nativo)
@@ -44,6 +57,7 @@ PORT=3001
 > El `.env` está en `.gitignore` — nunca se sube al repo.
 > `BURNUP_TEAMS` define el selector de equipo de todas las pestañas (`Nombre:BoardId`). El nombre debe aparecer en el título de los sprints de Jira.
 > `ESTIMATE_FIELD` es el campo de Story Points de tu Jira (varía entre instancias).
+> `TEAM_FIELD`, `SPRINT_FIELD`, `DELIVERED_STATUSES` y `EXCLUDED_ISSUE_TYPE` también varían entre instancias. Sus valores por defecto están en [Personalizar para tu equipo](#personalizar-para-tu-equipo).
 > `PORT` controla tanto el backend Express como el proxy de Vite hacia `/api`. Si el 3001 está ocupado, usa otro (p. ej. `3002`) y reinicia `npm run dev`.
 
 ### 3. Crear el store de sprints
@@ -145,3 +159,25 @@ Los chips de épica filtran el cycle time y los totales del sprint.
 Para velocidad, planning y estadísticas relacionadas:
 
 - **Entregado = Done + Waiting for Release**
+
+## Personalizar para tu equipo
+
+SM Dashboard refleja la forma en que un equipo concreto usa Jira. Sus reglas específicas de Jira se configuran en `.env`, y los valores por defecto son los de ese equipo. Antes de fiarte de los números en tu propia instancia de Jira, revisa estas y cámbialas en tu `.env`:
+
+| Regla | Valor por defecto | Dónde cambiarla |
+|---|---|---|
+| Estados que cuentan como entregado | `Done`, `Waiting for Release` | `DELIVERED_STATUSES` en `.env` (separados por comas) |
+| Tipo de issue excluido de velocidad, totales del sprint y cambios de scope | `L3 Support` | `EXCLUDED_ISSUE_TYPE` en `.env` (sigue incluido en cycle time) |
+| Campo de equipo usado por cycle time | `cf[10543]` (Appfire Team) | `TEAM_FIELD` en `.env` |
+| Campo de sprint usado por cycle time | `customfield_10019` | `SPRINT_FIELD` en `.env` |
+| Campo de Story Points | `customfield_10016` | `ESTIMATE_FIELD` en `.env` |
+| Equipos y tableros | — | `BURNUP_TEAMS` y `BOARD_ID` en `.env` |
+| Margen de planning | 8% | Editable en la pestaña Planning |
+
+El cycle time cuenta el tiempo en estados de la categoría *In Progress* de Jira, así que se adapta a tus propios nombres de estado siempre que tengan la categoría correcta.
+
+Tras cambiar `.env`, reinicia `npm run dev`.
+
+## Licencia
+
+Publicado bajo [CC0 1.0 Universal](LICENSE), una cesión al dominio público. Puedes usarlo, copiarlo, modificarlo y redistribuirlo para cualquier fin, incluido el comercial, sin pedir permiso. No es obligatorio citar la autoría, aunque se agradece un enlace al repositorio.

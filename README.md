@@ -8,6 +8,19 @@ Local web app for Scrum Masters with three tabs:
 - **Planning:** SP ceiling and conservative commitment for the next sprint, based on a reference sprint and the team's availability.
 - **Sprint:** team issue cycle time, sprint totals, initial planning and scope changes, with live Jira data.
 
+## Who it is for
+
+SM Dashboard is for Scrum Masters who want Jira data to support sprint planning, reviews and retrospectives, without building spreadsheets by hand. It runs on your own computer, reads from Jira and never writes to it.
+
+The repository is open source (see [License](#license)). Fork it and adapt it to the way your team works: see [Customizing for your team](#customizing-for-your-team).
+
+## Screenshots
+
+<!-- Screenshot pending: Velocity tab (sprint table with committed, scope, delivered, devs and person-days, plus the chart). Save as docs/screenshots/velocity.png -->
+<!-- Screenshot pending: Planning tab (reference sprint, availability and result panel). Save as docs/screenshots/planning.png -->
+<!-- Screenshot pending: Sprint tab (cycle time chart and sprint totals). Save as docs/screenshots/sprint-cycle-time.png -->
+<!-- Screenshot pending: Sprint tab (scope changes panel). Save as docs/screenshots/sprint-scope-changes.png -->
+
 ## Requirements
 
 - Node 18+ (the project uses native `fetch`)
@@ -44,6 +57,7 @@ PORT=3001
 > `.env` is in `.gitignore` — it is never committed.
 > `BURNUP_TEAMS` configures the team selector of every tab (`Name:BoardId`). The name must appear in Jira sprint titles.
 > `ESTIMATE_FIELD` is your Jira Story Points field (varies by instance).
+> `TEAM_FIELD`, `SPRINT_FIELD`, `DELIVERED_STATUSES` and `EXCLUDED_ISSUE_TYPE` also vary by instance. Their defaults are listed in [Customizing for your team](#customizing-for-your-team).
 > `PORT` is used by the Express backend and by Vite’s `/api` proxy. If 3001 is in use, pick another (e.g. `3002`) and restart `npm run dev`.
 
 ### 3. Create the sprint store
@@ -145,3 +159,25 @@ Use the epic chips to filter cycle time and sprint totals by epic.
 For velocity, planning and related stats:
 
 - **Delivered = Done + Waiting for Release**
+
+## Customizing for your team
+
+SM Dashboard reflects the way one team uses Jira. Its Jira-specific rules are set in `.env`, and the defaults are that team's values. Before trusting the numbers in your own Jira instance, check these and change them in your `.env`:
+
+| Rule | Default value | Where to change it |
+|---|---|---|
+| Statuses that count as delivered | `Done`, `Waiting for Release` | `DELIVERED_STATUSES` in `.env` (comma-separated) |
+| Issue type excluded from velocity, sprint totals and scope changes | `L3 Support` | `EXCLUDED_ISSUE_TYPE` in `.env` (still included in cycle time) |
+| Team field used by cycle time | `cf[10543]` (Appfire Team) | `TEAM_FIELD` in `.env` |
+| Sprint field used by cycle time | `customfield_10019` | `SPRINT_FIELD` in `.env` |
+| Story points field | `customfield_10016` | `ESTIMATE_FIELD` in `.env` |
+| Teams and boards | — | `BURNUP_TEAMS` and `BOARD_ID` in `.env` |
+| Planning buffer | 8% | Editable in the Planning tab |
+
+Cycle time counts time spent in statuses of Jira's *In Progress* category, so it follows your own status names as long as they have the right category.
+
+After changing `.env`, restart `npm run dev`.
+
+## License
+
+Released under [CC0 1.0 Universal](LICENSE), a public domain dedication. You can use, copy, modify and redistribute it for any purpose, including commercial ones, without asking permission. Attribution is not required, but a link back to the repository is appreciated.
