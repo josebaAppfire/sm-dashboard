@@ -8,14 +8,13 @@ import {
   paginateJql,
   wasInSprintAtStart,
   createdAtMs,
+  deliveredLc,
   toSp,
   type ChangelogHistory,
   type JiraIssue,
 } from './burnup.js'
 import { sprintMatchesTeam } from './teams.js'
 import { type AutoVelocityResponse, type AutoVelocitySprint } from './types.js'
-
-const DELIVERED_LC = new Set(['done', 'waiting for release'])
 
 interface AgileSprintDetail {
   id: number
@@ -71,10 +70,12 @@ async function fetchSprintDetail(config: Config, sprintId: number): Promise<Agil
 function metricsForSprint(
   sprint: AgileSprintDetail,
   issues: JiraIssue[],
-  estimateField: string
+  config: Config
 ): Omit<AutoVelocitySprint, 'jiraSprintId' | 'name' | 'state' | 'startDate' | 'endDate' | 'completeDate'> {
   const sprintStartMs = sprint.startDate ? new Date(sprint.startDate).getTime() : 0
   const endMs = cutoffMs(sprint)
+  const { estimateField } = config
+  const deliveredNames = deliveredLc(config)
 
   let committed = 0
   let scope = 0
@@ -84,7 +85,7 @@ function metricsForSprint(
   for (const issue of issues) {
     const issuetypeName =
       (issue.fields?.['issuetype'] as { name?: string } | undefined)?.name ?? ''
-    const isL3 = issuetypeName === 'L3 Support'
+    const isL3 = issuetypeName === config.excludedIssueType
 
     const currentSp =
       typeof issue.fields?.[estimateField] === 'number'
@@ -95,7 +96,7 @@ function metricsForSprint(
     const statusNow =
       (issue.fields?.['status'] as { name?: string } | undefined)?.name ?? ''
     const statusAtEnd = statusNameAt(histories, endMs, statusNow)
-    const doneAtEnd = DELIVERED_LC.has(statusAtEnd.toLowerCase())
+    const doneAtEnd = deliveredNames.has(statusAtEnd.toLowerCase())
 
     const spChangesAfterStart = histories
       .filter((h) => new Date(h.created).getTime() > sprintStartMs)
@@ -144,7 +145,7 @@ async function computeOneSprint(
     ['summary', config.estimateField, 'status', 'issuetype', 'created'],
     'changelog'
   )
-  const metrics = metricsForSprint(sprint, issues, config.estimateField)
+  const metrics = metricsForSprint(sprint, issues, config)
 
   return {
     jiraSprintId: sprint.id,

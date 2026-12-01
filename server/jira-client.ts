@@ -14,6 +14,17 @@ export function getConfig() {
     boardId: Number(process.env.BOARD_ID ?? '0'),
     sprintId: Number(process.env.SPRINT_ID ?? '0'),
     estimateField: process.env.ESTIMATE_FIELD ?? 'customfield_10016',
+    /** "Appfire Team" select field in our Jira. Used by cycle time to pick the team's issues. */
+    teamField: process.env.TEAM_FIELD ?? 'cf[10543]',
+    /** Jira sprint custom field. */
+    sprintField: process.env.SPRINT_FIELD ?? 'customfield_10019',
+    /** Statuses that count as delivered, comma-separated. */
+    deliveredStatuses: (process.env.DELIVERED_STATUSES ?? 'Done,Waiting for Release')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    /** Issue type left out of velocity, sprint totals and scope changes (shown separately). */
+    excludedIssueType: process.env.EXCLUDED_ISSUE_TYPE ?? 'L3 Support',
     port: Number(process.env.PORT ?? '3001'),
   }
 }

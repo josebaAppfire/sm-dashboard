@@ -1,5 +1,12 @@
 import { type BoardSprint, type Config, fetchBoardSprints, jiraFetch } from './jira-client.js'
-import { buildEpicFilter, paginateJql, type ChangelogHistory, type JiraIssue } from './burnup.js'
+import {
+  buildEpicFilter,
+  deliveredJql,
+  deliveredLc,
+  paginateJql,
+  type ChangelogHistory,
+  type JiraIssue,
+} from './burnup.js'
 import { sprintMatchesTeam } from './teams.js'
 import {
   type CycleTimeIssue,
@@ -9,11 +16,6 @@ import {
 } from './types.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const DELIVERED_LC = new Set(['done', 'waiting for release'])
-/** Jira's sprint custom field. Issues are attributed to a sprint only when they belong to it. */
-const SPRINT_FIELD = 'customfield_10019'
-/** "Appfire Team" select field — how Jellyfish assigns issues to a team. */
-const TEAM_FIELD = 'cf[10543]'
 const CHANGELOG_CONCURRENCY = 8
 const BOARD_SPRINTS_TTL_MS = 10 * 60_000
 
@@ -135,7 +137,8 @@ interface CycleMeasure {
  */
 function measureCycle(
   histories: ChangelogHistory[],
-  categories: Map<string, string>
+  categories: Map<string, string>,
+  delivered: Set<string>
 ): CycleMeasure {
   const transitions = histories
     .flatMap((h) =>
@@ -165,8 +168,8 @@ function measureCycle(
       sawActive = true
       if (startMs === null) startMs = t.at
     }
-    const fromDelivered = DELIVERED_LC.has(t.fromName)
-    const toDelivered = DELIVERED_LC.has(t.toName)
+    const fromDelivered = delivered.has(t.fromName)
+    const toDelivered = delivered.has(t.toName)
     if (toDelivered && !fromDelivered) endMs = t.at
     else if (!toDelivered && fromDelivered) endMs = null
   }
@@ -180,8 +183,8 @@ function measureCycle(
 }
 
 /** Sprint ids the issue is assigned to (Jira sprint field). */
-function issueSprintIds(issue: JiraIssue): Set<number> {
-  const raw = issue.fields?.[SPRINT_FIELD]
+function issueSprintIds(issue: JiraIssue, sprintField: string): Set<number> {
+  const raw = issue.fields?.[sprintField]
   if (!Array.isArray(raw)) return new Set()
   return new Set(
     raw.map((s) => (s as { id?: unknown })?.id).filter((id): id is number => typeof id === 'number')
@@ -191,7 +194,7 @@ function issueSprintIds(issue: JiraIssue): Set<number> {
 // -----------------------------------------------------------------------
 // Cycle time for the team's issues delivered between `from` and `to`
 // (inclusive, YYYY-MM-DD), matching Jellyfish:
-//   - team from the "Appfire Team" field, epics excluded, L3 Support included
+//   - team from TEAM_FIELD (default "Appfire Team"), epics excluded, EXCLUDED_ISSUE_TYPE included
 //   - cycle time = calendar days spent in "In Progress" category statuses
 // The team's sprints overlapping the range are returned as a breakdown;
 // issues without a sprint get their own row.
@@ -224,8 +227,8 @@ export async function fetchCycleTime(
     fetchStatusCategories(config),
     paginateJql(
       config,
-      `${TEAM_FIELD} = "${teamId}" AND issuetype != Epic AND status in (Done, "Waiting for Release") AND updated >= "${from}" ${buildEpicFilter(epicKeys)}`,
-      ['summary', 'issuetype', config.estimateField, SPRINT_FIELD],
+      `${config.teamField} = "${teamId}" AND issuetype != Epic AND ${deliveredJql(config)} AND updated >= "${from}" ${buildEpicFilter(epicKeys)}`,
+      ['summary', 'issuetype', config.estimateField, config.sprintField],
       'changelog'
     ),
   ])
@@ -233,7 +236,7 @@ export async function fetchCycleTime(
 
   /** Latest-starting team sprint the issue belongs to that had already started at delivery. */
   const sprintForIssue = (issue: JiraIssue, endMs: number): number | null => {
-    const ids = issueSprintIds(issue)
+    const ids = issueSprintIds(issue, config.sprintField)
     let match: number | null = null
     for (const s of sprints) {
       if (ids.has(s.id) && new Date(s.startDate!).getTime() <= endMs) match = s.id
@@ -245,7 +248,7 @@ export async function fetchCycleTime(
   let skippedNoStart = 0
 
   issues.forEach((issue, idx) => {
-    const measure = measureCycle(histories[idx], categories)
+    const measure = measureCycle(histories[idx], categories, deliveredLc(config))
     if (measure.endMs === null || measure.endMs < windowStart || measure.endMs >= windowEnd) return
     if (measure.activeMs === null || measure.startMs === null) {
       skippedNoStart++

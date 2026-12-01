@@ -68,6 +68,21 @@ export async function paginateJql(
   return allIssues
 }
 
+/** JQL clause for the statuses that count as delivered (DELIVERED_STATUSES). */
+export function deliveredJql(config: Config): string {
+  return `status in (${config.deliveredStatuses.map((s) => `"${s}"`).join(', ')})`
+}
+
+/** Delivered status names in lower case, to compare against changelog names. */
+export function deliveredLc(config: Config): Set<string> {
+  return new Set(config.deliveredStatuses.map((s) => s.toLowerCase()))
+}
+
+/** JQL clause that leaves out the issue type set in EXCLUDED_ISSUE_TYPE. */
+export function excludedTypeJql(config: Config): string {
+  return `issuetype != "${config.excludedIssueType}"`
+}
+
 function sumSp(issues: JiraIssue[], field: string): number {
   return issues.reduce((sum, i) => {
     const v = i.fields?.[field]
@@ -77,7 +92,7 @@ function sumSp(issues: JiraIssue[], field: string): number {
 
 // -----------------------------------------------------------------------
 // Epics in sprint
-// Returns unique parent issues present in the sprint (excluding L3 Support).
+// Returns unique parent issues present in the sprint (excluding EXCLUDED_ISSUE_TYPE).
 // Issues without a parent are represented by the sentinel key "__NO_PARENT__".
 // -----------------------------------------------------------------------
 
@@ -89,7 +104,7 @@ export async function fetchEpicsForSprint(
 ): Promise<EpicOption[]> {
   const issues = await paginateJql(
     config,
-    `sprint = ${sprintId} AND issuetype != "L3 Support"`,
+    `sprint = ${sprintId} AND ${excludedTypeJql(config)}`,
     ['parent']
   )
 
@@ -136,7 +151,7 @@ export function buildEpicFilter(epicKeys?: string[]): string {
 
 // -----------------------------------------------------------------------
 // REST burnup: current totals + simplified two-point series.
-// Issues of type "L3 Support" are always excluded.
+// Issues of the EXCLUDED_ISSUE_TYPE type (default "L3 Support") are always excluded.
 // When epicKeys is provided (non-empty), only those epics are counted.
 // -----------------------------------------------------------------------
 
@@ -155,7 +170,7 @@ export async function fetchBurnup(
   }
   const sprint = (await sprintRes.json()) as SprintMeta
 
-  const EXCLUDE_L3 = `AND issuetype != "L3 Support"`
+  const EXCLUDE_L3 = `AND ${excludedTypeJql(config)}`
   const EPIC_FILTER = buildEpicFilter(epicKeys)
 
   const all = await paginateJql(
@@ -171,7 +186,7 @@ export async function fetchBurnup(
 
   const wfrIssues = await paginateJql(
     config,
-    `sprint = ${config.sprintId} AND status in (Done, "Waiting for Release") ${EXCLUDE_L3} ${EPIC_FILTER}`,
+    `sprint = ${config.sprintId} AND ${deliveredJql(config)} ${EXCLUDE_L3} ${EPIC_FILTER}`,
     [config.estimateField]
   )
 
@@ -283,7 +298,7 @@ export async function fetchScopeChanges(
   const sprint = (await sprintRes.json()) as SprintMeta
   const sprintStartMs = new Date(sprint.startDate).getTime()
 
-  // All issues with changelog (including L3 Support — needed for initialIssues)
+  // All issues with changelog (including the excluded type — needed for initialIssues)
   const issues = await paginateJql(
     config,
     `sprint = ${config.sprintId}`,
@@ -291,7 +306,7 @@ export async function fetchScopeChanges(
     'changelog'
   )
 
-  const DONE_SET_LC = new Set(['done', 'waiting for release'])
+  const DONE_SET_LC = deliveredLc(config)
   const changes: ScopeChange[] = []
   const initialIssues: InitialIssue[] = []
   const l3AllIssuesMap: L3SupportIssue[] = []
@@ -300,7 +315,7 @@ export async function fetchScopeChanges(
 
   for (const issue of issues) {
     const issuetypeName = (issue.fields?.['issuetype'] as { name?: string } | undefined)?.name ?? ''
-    const isL3 = issuetypeName === 'L3 Support'
+    const isL3 = issuetypeName === config.excludedIssueType
 
     const currentSp = typeof issue.fields?.[config.estimateField] === 'number'
       ? (issue.fields[config.estimateField] as number)
