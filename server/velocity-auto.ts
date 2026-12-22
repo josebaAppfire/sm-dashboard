@@ -9,7 +9,8 @@ import {
   wasInSprintAtStart,
   createdAtMs,
   deliveredLc,
-  toSp,
+  fetchRemovedIssues,
+  spAt,
   type ChangelogHistory,
   type JiraIssue,
 } from './burnup.js'
@@ -70,6 +71,7 @@ async function fetchSprintDetail(config: Config, sprintId: number): Promise<Agil
 function metricsForSprint(
   sprint: AgileSprintDetail,
   issues: JiraIssue[],
+  removedIssues: JiraIssue[],
   config: Config
 ): Omit<AutoVelocitySprint, 'jiraSprintId' | 'name' | 'state' | 'startDate' | 'endDate' | 'completeDate'> {
   const sprintStartMs = sprint.startDate ? new Date(sprint.startDate).getTime() : 0
@@ -98,28 +100,11 @@ function metricsForSprint(
     const statusAtEnd = statusNameAt(histories, endMs, statusNow)
     const doneAtEnd = deliveredNames.has(statusAtEnd.toLowerCase())
 
-    const spChangesAfterStart = histories
-      .filter((h) => new Date(h.created).getTime() > sprintStartMs)
-      .flatMap((h) =>
-        h.items
-          .filter((item) => item.field === 'Story Points')
-          .map((item) => ({ created: h.created, item }))
-      )
-      .sort((a, b) => new Date(a.created).getTime() - new Date(b.created).getTime())
-
     const plannedAtStart =
       sprintStartMs > 0
         ? wasInSprintAtStart(histories, sprint.id, sprintStartMs, createdAtMs(issue))
         : true
-
-    let initialSp: number
-    if (!plannedAtStart) {
-      initialSp = 0
-    } else if (spChangesAfterStart.length > 0) {
-      initialSp = toSp(spChangesAfterStart[0].item.fromString)
-    } else {
-      initialSp = currentSp
-    }
+    const initialSp = plannedAtStart ? spAt(histories, sprintStartMs, currentSp) : 0
 
     if (isL3) {
       if (doneAtEnd) l3Delivered += currentSp
@@ -131,21 +116,42 @@ function metricsForSprint(
     if (doneAtEnd) delivered += currentSp
   }
 
+  // Issues taken out mid-sprint only count towards the commitment made at planning.
+  if (sprintStartMs > 0) {
+    for (const issue of removedIssues) {
+      const issuetypeName =
+        (issue.fields?.['issuetype'] as { name?: string } | undefined)?.name ?? ''
+      if (issuetypeName === config.excludedIssueType) continue
+      const histories = issue.changelog?.histories ?? []
+      if (!wasInSprintAtStart(histories, sprint.id, sprintStartMs, createdAtMs(issue))) continue
+      const currentSp =
+        typeof issue.fields?.[estimateField] === 'number'
+          ? (issue.fields[estimateField] as number)
+          : 0
+      committed += spAt(histories, sprintStartMs, currentSp)
+    }
+  }
+
   return { committed, scope, delivered, l3Delivered }
 }
 
 async function computeOneSprint(
   config: Config,
+  boardId: number,
   boardSprint: BoardSprint
 ): Promise<AutoVelocitySprint> {
   const sprint = await fetchSprintDetail(config, boardSprint.id)
-  const issues = await paginateJql(
+  const fields = ['summary', config.estimateField, 'status', 'issuetype', 'created']
+  const issues = await paginateJql(config, `sprint = ${sprint.id}`, fields, 'changelog')
+  const removedIssues = await fetchRemovedIssues(
     config,
-    `sprint = ${sprint.id}`,
-    ['summary', config.estimateField, 'status', 'issuetype', 'created'],
+    boardId,
+    sprint.id,
+    new Set(issues.map((i) => i.key)),
+    fields,
     'changelog'
   )
-  const metrics = metricsForSprint(sprint, issues, config)
+  const metrics = metricsForSprint(sprint, issues, removedIssues, config)
 
   return {
     jiraSprintId: sprint.id,
@@ -190,7 +196,7 @@ export async function fetchAutoVelocity(
     .slice(0, opts.limit)
     .sort((a, b) => a.id - b.id)
 
-  const sprints = await mapWithConcurrency(selected, 3, (s) => computeOneSprint(config, s))
+  const sprints = await mapWithConcurrency(selected, 3, (s) => computeOneSprint(config, opts.boardId, s))
 
   return {
     teamId: opts.teamId,

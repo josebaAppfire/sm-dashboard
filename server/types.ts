@@ -45,11 +45,13 @@ export interface PlanningResult {
 export interface ScopeChange {
   key: string
   summary: string
-  type: 'added' | 'sp_increased' | 'sp_decreased'
+  /** removed = planned at start and taken out; added_removed = added during the sprint and taken out. */
+  type: 'added' | 'removed' | 'added_removed' | 'sp_increased' | 'sp_decreased'
   initialSp: number
   currentSp: number
   delta: number
   status: string
+  removedAt?: string      // ISO — when it left the sprint (removed types only)
 }
 
 export interface InitialIssue {
@@ -57,6 +59,8 @@ export interface InitialIssue {
   summary: string
   sp: number
   status: string
+  removed?: boolean       // taken out of the sprint after it started
+  removedAt?: string      // ISO
 }
 
 export interface L3SupportIssue {

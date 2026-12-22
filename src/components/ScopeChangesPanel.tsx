@@ -11,14 +11,18 @@ interface Props {
 
 export default function ScopeChangesPanel({ data, jiraBaseUrl }: Props) {
   const { t } = useI18n()
-  const hasDelta = data.scopeDelta !== 0
-  const deltaColor = data.scopeDelta > 0 ? '#b91c1c' : data.scopeDelta < 0 ? '#137333' : '#374151'
-  const deltaPrefix = data.scopeDelta > 0 ? '+' : ''
+  const isRemoved = (c: ScopeChange) => c.type === 'removed' || c.type === 'added_removed'
+  const inSprintChanges = data.changes.filter((c) => !isRemoved(c))
+  const addedSp = inSprintChanges.reduce((sum, c) => sum + c.delta, 0)
+  const removedSp = -data.changes.filter(isRemoved).reduce((sum, c) => sum + c.delta, 0)
+  const hasAdded = addedSp !== 0
+  const addedColor = addedSp > 0 ? '#b91c1c' : '#137333'
+  const addedPrefix = addedSp > 0 ? '+' : ''
   // Completed/pending are measured over the SP added or changed during the sprint
-  // (the issues listed in this table), using each issue's delta.
+  // that are still in it, using each issue's delta.
   const isDelivered = (status: string) => DELIVERED_STATUSES.has(status.toLowerCase())
-  const completedSp = data.changes.filter((c) => isDelivered(c.status)).reduce((sum, c) => sum + c.delta, 0)
-  const pendingSp = data.changes.filter((c) => !isDelivered(c.status)).reduce((sum, c) => sum + c.delta, 0)
+  const completedSp = inSprintChanges.filter((c) => isDelivered(c.status)).reduce((sum, c) => sum + c.delta, 0)
+  const pendingSp = inSprintChanges.filter((c) => !isDelivered(c.status)).reduce((sum, c) => sum + c.delta, 0)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, margin: '0 24px 24px', fontFamily: 'system-ui, sans-serif' }}>
@@ -38,8 +42,13 @@ export default function ScopeChangesPanel({ data, jiraBaseUrl }: Props) {
         <Stat label={t('scope.initialCommitment')} value={`${data.initialCommitment} SP`} />
         <Stat
           label={t('scope.scopeAdded')}
-          value={hasDelta ? `${deltaPrefix}${data.scopeDelta} SP` : t('common.dash')}
-          color={hasDelta ? deltaColor : '#9ca3af'}
+          value={hasAdded ? `${addedPrefix}${addedSp} SP` : t('common.dash')}
+          color={hasAdded ? addedColor : '#9ca3af'}
+        />
+        <Stat
+          label={t('scope.scopeRemoved')}
+          value={removedSp !== 0 ? `−${removedSp} SP` : t('common.dash')}
+          color={removedSp !== 0 ? '#137333' : '#9ca3af'}
         />
         <Stat label={t('scope.currentScope')} value={`${data.currentScope} SP`} bold />
         <Stat
@@ -144,12 +153,18 @@ export default function ScopeChangesPanel({ data, jiraBaseUrl }: Props) {
 }
 
 function ChangeRow({ change: c, jiraBaseUrl }: { change: ScopeChange; jiraBaseUrl: string }) {
-  const { t } = useI18n()
-  const deltaColor = c.delta > 0 ? '#b91c1c' : '#137333'
-  const deltaPrefix = c.delta > 0 ? '+' : ''
+  const { t, dateLocale } = useI18n()
+  const removed = c.type === 'removed' || c.type === 'added_removed'
+  const deltaColor = c.delta > 0 ? '#b91c1c' : c.delta < 0 ? '#137333' : '#9ca3af'
+  const deltaPrefix = c.delta > 0 ? '+' : c.delta === 0 ? '±' : ''
+  const removedTitle = removed && c.removedAt
+    ? t('initialIssues.removedOn', {
+      date: new Date(c.removedAt).toLocaleDateString(dateLocale, { day: '2-digit', month: 'short' }),
+    })
+    : undefined
 
   return (
-    <tr style={{ borderBottom: '1px solid #f3f4f6' }}>
+    <tr style={{ borderBottom: '1px solid #f3f4f6', background: removed ? '#fef2f2' : undefined }} title={removedTitle}>
       <td style={{ ...td, fontWeight: 600, whiteSpace: 'nowrap' }}>
         <a
           href={jiraIssueUrl(jiraBaseUrl, c.key)}
@@ -174,7 +189,7 @@ function ChangeRow({ change: c, jiraBaseUrl }: { change: ScopeChange; jiraBaseUr
       <td style={{ ...td, textAlign: 'right', color: '#9ca3af' }}>
         {c.initialSp > 0 ? `${c.initialSp} SP` : t('common.dash')}
       </td>
-      <td style={{ ...td, textAlign: 'right' }}>{c.currentSp} SP</td>
+      <td style={{ ...td, textAlign: 'right' }}>{removed ? t('common.dash') : `${c.currentSp} SP`}</td>
       <td style={{ ...td, textAlign: 'right', fontWeight: 700, color: deltaColor }}>
         {deltaPrefix}{c.delta} SP
       </td>
@@ -201,10 +216,11 @@ function StatusBadge({ status }: { status: string }) {
 
 function TypeBadge({ type }: { type: ScopeChange['type'] }) {
   const { t } = useI18n()
-  const label =
-    type === 'added' ? t('scope.typeAdded') : t('scope.typeUpdated')
-  const bg = type === 'added' ? '#fef3c7' : '#e0e7ff'
-  const color = type === 'added' ? '#92400e' : '#3730a3'
+  const [label, bg, color] =
+    type === 'added' ? [t('scope.typeAdded'), '#fef3c7', '#92400e']
+      : type === 'removed' ? [t('scope.typeRemoved'), '#fee2e2', '#b91c1c']
+        : type === 'added_removed' ? [t('scope.typeAddedRemoved'), '#f3f4f6', '#374151']
+          : [t('scope.typeUpdated'), '#e0e7ff', '#3730a3']
   return (
     <span style={{
       display: 'inline-block',

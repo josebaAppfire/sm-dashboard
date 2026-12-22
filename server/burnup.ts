@@ -255,7 +255,7 @@ export function wasInSprintAtStart(
   const events = histories
     .flatMap((h) =>
       h.items
-        .filter((i) => i.field === 'Sprint' && i.to != null && i.to !== '')
+        .filter((i) => i.field === 'Sprint' && (i.to || i.from))
         .map((item) => ({
           at: new Date(h.created).getTime(),
           from: item.from ?? '',
@@ -289,20 +289,85 @@ export function wasInSprintAtStart(
   return true
 }
 
+/** Story points the issue had at `atMs`, rebuilt backwards from the current value. */
+export function spAt(histories: ChangelogHistory[], atMs: number, currentSp: number): number {
+  const firstChangeAfter = histories
+    .filter((h) => new Date(h.created).getTime() > atMs)
+    .flatMap((h) =>
+      h.items
+        .filter((item) => item.field === 'Story Points')
+        .map((item) => ({ at: new Date(h.created).getTime(), item }))
+    )
+    .sort((a, b) => a.at - b.at)[0]
+  return firstChangeAfter ? toSp(firstChangeAfter.item.fromString) : currentSp
+}
+
+/** Last time the issue left the sprint, or undefined if the changelog does not show it. */
+export function removedFromSprintAtMs(histories: ChangelogHistory[], sprintId: number): number | undefined {
+  let last: number | undefined
+  for (const h of histories) {
+    for (const item of h.items) {
+      if (item.field !== 'Sprint') continue
+      if (parseSprintIds(item.from).has(sprintId) && !parseSprintIds(item.to).has(sprintId)) {
+        const at = new Date(h.created).getTime()
+        if (last === undefined || at > last) last = at
+      }
+    }
+  }
+  return last
+}
+
+/**
+ * Keys of the issues taken out of the sprint after it started, from Jira's sprint report.
+ * JQL cannot find them: `sprint = X` only matches issues still in the sprint and
+ * `sprint was X` is not supported for the Sprint field.
+ */
+export async function fetchRemovedIssueKeys(
+  config: Config,
+  boardId: number,
+  sprintId: number
+): Promise<string[]> {
+  const res = await jiraFetch(config, '/rest/greenhopper/1.0/rapid/charts/sprintreport', {
+    rapidViewId: boardId,
+    sprintId,
+  })
+  if (!res.ok) return []
+  const data = (await res.json()) as { contents?: { puntedIssues?: { key: string }[] } }
+  return (data.contents?.puntedIssues ?? []).map((i) => i.key)
+}
+
+/** Issues removed from the sprint, with the same fields and expand as the in-sprint query. */
+export async function fetchRemovedIssues(
+  config: Config,
+  boardId: number,
+  sprintId: number,
+  inSprintKeys: Set<string>,
+  fields: string[],
+  expand?: string
+): Promise<JiraIssue[]> {
+  const keys = (await fetchRemovedIssueKeys(config, boardId, sprintId)).filter((k) => !inSprintKeys.has(k))
+  if (keys.length === 0) return []
+  return paginateJql(config, `key in (${keys.join(',')})`, fields, expand)
+}
+
 export async function fetchScopeChanges(
   config: Config
 ): Promise<ScopeChangesResponse> {
   // Sprint metadata
   const sprintRes = await jiraFetch(config, `/rest/agile/1.0/sprint/${config.sprintId}`)
   if (!sprintRes.ok) throw new Error(`Sprint ${config.sprintId} not found`)
-  const sprint = (await sprintRes.json()) as SprintMeta
+  const sprint = (await sprintRes.json()) as SprintMeta & { originBoardId?: number }
   const sprintStartMs = new Date(sprint.startDate).getTime()
 
   // All issues with changelog (including the excluded type — needed for initialIssues)
-  const issues = await paginateJql(
+  const fields = ['summary', config.estimateField, 'status', 'issuetype', 'created']
+  const issues = await paginateJql(config, `sprint = ${config.sprintId}`, fields, 'changelog')
+  const removedIssues = await fetchRemovedIssues(
     config,
-    `sprint = ${config.sprintId}`,
-    ['summary', config.estimateField, 'status', 'issuetype', 'created'],
+    sprint.originBoardId ?? config.boardId,
+    config.sprintId,
+    new Set(issues.map((i) => i.key)),
+    fields,
     'changelog'
   )
 
@@ -329,25 +394,7 @@ export async function fetchScopeChanges(
     const status = (issue.fields?.['status'] as { name?: string } | undefined)?.name ?? '—'
 
     const plannedAtStart = wasInSprintAtStart(histories, config.sprintId, sprintStartMs, createdAtMs(issue))
-
-    // SP changes that happened AFTER sprint start, sorted oldest first
-    const spChangesAfterStart = histories
-      .filter((h) => new Date(h.created).getTime() > sprintStartMs)
-      .flatMap((h) =>
-        h.items
-          .filter((item) => item.field === 'Story Points')
-          .map((item) => ({ created: h.created, item }))
-      )
-      .sort((a, b) => new Date(a.created).getTime() - new Date(b.created).getTime())
-
-    let initialSp: number
-    if (!plannedAtStart) {
-      initialSp = 0
-    } else if (spChangesAfterStart.length > 0) {
-      initialSp = toSp(spChangesAfterStart[0].item.fromString)
-    } else {
-      initialSp = currentSp
-    }
+    const initialSp = plannedAtStart ? spAt(histories, sprintStartMs, currentSp) : 0
 
     // Collect L3 issues for the L3 panel
     if (isL3) {
@@ -385,6 +432,41 @@ export async function fetchScopeChanges(
     }
   }
 
+  // Issues taken out of the sprint: they still count towards the initial commitment
+  // if they were planned, but not towards the current scope.
+  for (const issue of removedIssues) {
+    const issuetypeName = (issue.fields?.['issuetype'] as { name?: string } | undefined)?.name ?? ''
+    const isL3 = issuetypeName === config.excludedIssueType
+    const currentSp = typeof issue.fields?.[config.estimateField] === 'number'
+      ? (issue.fields[config.estimateField] as number)
+      : 0
+    const histories = issue.changelog?.histories ?? []
+    const summary = typeof issue.fields?.['summary'] === 'string' ? issue.fields['summary'] : issue.key
+    const status = (issue.fields?.['status'] as { name?: string } | undefined)?.name ?? '—'
+
+    const plannedAtStart = wasInSprintAtStart(histories, config.sprintId, sprintStartMs, createdAtMs(issue))
+    const initialSp = plannedAtStart ? spAt(histories, sprintStartMs, currentSp) : 0
+    const removedAtMs = removedFromSprintAtMs(histories, config.sprintId)
+    const removedAt = removedAtMs !== undefined ? new Date(removedAtMs).toISOString() : undefined
+
+    if (plannedAtStart) {
+      initialIssues.push({ key: issue.key, summary, sp: initialSp, status, removed: true, removedAt })
+    }
+    if (isL3) continue
+
+    initialCommitment += initialSp
+    changes.push({
+      key: issue.key,
+      summary,
+      type: plannedAtStart ? 'removed' : 'added_removed',
+      initialSp,
+      currentSp: 0,
+      delta: -initialSp,
+      status,
+      removedAt,
+    })
+  }
+
   // Sort initial issues: by project key alphabetically, then by issue number numerically
   initialIssues.sort((a, b) => {
     const [aPrj, aNum] = a.key.split('-')
@@ -400,10 +482,17 @@ export async function fetchScopeChanges(
     return b.sp - a.sp
   })
 
-  // Sort scope changes: added first, then actualizadas by |delta|
+  // Sort scope changes: added, then removed, then SP updates; each group by |delta|
+  const typeRank: Record<ScopeChange['type'], number> = {
+    added: 0,
+    removed: 1,
+    added_removed: 2,
+    sp_increased: 3,
+    sp_decreased: 3,
+  }
   changes.sort((a, b) => {
-    if (a.type === 'added' && b.type !== 'added') return -1
-    if (a.type !== 'added' && b.type === 'added') return 1
+    const rankCmp = typeRank[a.type] - typeRank[b.type]
+    if (rankCmp !== 0) return rankCmp
     return Math.abs(b.delta) - Math.abs(a.delta)
   })
 

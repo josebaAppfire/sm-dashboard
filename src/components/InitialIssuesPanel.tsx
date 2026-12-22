@@ -26,10 +26,16 @@ interface Props {
 }
 
 export default function InitialIssuesPanel({ issues, jiraBaseUrl }: Props) {
-  const { t } = useI18n()
+  const { t, dateLocale } = useI18n()
   const totalSp = issues.reduce((s, i) => s + i.sp, 0)
-  const doneSp = issues.filter((i) => DONE_SET.has(i.status.toLowerCase())).reduce((s, i) => s + i.sp, 0)
+  const doneSp = issues
+    .filter((i) => !i.removed && DONE_SET.has(i.status.toLowerCase()))
+    .reduce((s, i) => s + i.sp, 0)
   const pct = totalSp > 0 ? Math.round((doneSp / totalSp) * 100) : 0
+  const removed = issues.filter((i) => i.removed)
+  const removedSp = removed.reduce((s, i) => s + i.sp, 0)
+  const fmtDate = (iso: string) =>
+    new Date(iso).toLocaleDateString(dateLocale, { day: '2-digit', month: 'short' })
 
   return (
     <div style={{
@@ -69,6 +75,11 @@ export default function InitialIssuesPanel({ issues, jiraBaseUrl }: Props) {
             {doneSp}/{totalSp} SP ({pct}%)
           </span>
         </div>
+        {removed.length > 0 && (
+          <div style={{ fontSize: 11, color: '#b91c1c', marginTop: 6 }}>
+            {t('initialIssues.removedCount', { count: removed.length, sp: removedSp })}
+          </div>
+        )}
       </div>
 
       <div style={{ overflowY: 'auto', flex: 1, minHeight: 0 }}>
@@ -88,18 +99,27 @@ export default function InitialIssuesPanel({ issues, jiraBaseUrl }: Props) {
             </thead>
             <tbody>
               {issues.map((issue) => (
-                <tr key={issue.key} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                <tr
+                  key={issue.key}
+                  style={{ borderBottom: '1px solid #f3f4f6', background: issue.removed ? '#fef2f2' : undefined }}
+                  title={issue.removed && issue.removedAt
+                    ? t('initialIssues.removedOn', { date: fmtDate(issue.removedAt) })
+                    : undefined}
+                >
                   <td style={{ ...td, whiteSpace: 'nowrap', fontWeight: 600 }}>
                     <a
                       href={jiraIssueUrl(jiraBaseUrl, issue.key)}
                       target="_blank"
                       rel="noreferrer"
-                      style={{ color: '#1a73e8', textDecoration: 'none' }}
+                      style={{
+                        color: issue.removed ? '#9ca3af' : '#1a73e8',
+                        textDecoration: issue.removed ? 'line-through' : 'none',
+                      }}
                     >
                       {issue.key}
                     </a>
                   </td>
-                  <td style={{ ...td, color: '#374151', maxWidth: 240 }}>
+                  <td style={{ ...td, color: issue.removed ? '#9ca3af' : '#374151', maxWidth: 240 }}>
                     <span style={{
                       display: 'block',
                       overflow: 'hidden',
@@ -109,11 +129,13 @@ export default function InitialIssuesPanel({ issues, jiraBaseUrl }: Props) {
                       {issue.summary}
                     </span>
                   </td>
-                  <td style={{ ...td, textAlign: 'right', fontWeight: 600 }}>
+                  <td style={{ ...td, textAlign: 'right', fontWeight: 600, color: issue.removed ? '#9ca3af' : td.color }}>
                     {issue.sp > 0 ? `${issue.sp}` : t('common.dash')}
                   </td>
                   <td style={{ ...td, textAlign: 'center' }}>
-                    <span style={statusStyle(issue.status)}>{issue.status}</span>
+                    {issue.removed
+                      ? <span style={removedStyle}>{t('initialIssues.removedBadge')}</span>
+                      : <span style={statusStyle(issue.status)}>{issue.status}</span>}
                   </td>
                 </tr>
               ))}
@@ -123,6 +145,17 @@ export default function InitialIssuesPanel({ issues, jiraBaseUrl }: Props) {
       </div>
     </div>
   )
+}
+
+const removedStyle: React.CSSProperties = {
+  display: 'inline-block',
+  padding: '2px 7px',
+  borderRadius: 10,
+  fontSize: 11,
+  fontWeight: 600,
+  whiteSpace: 'nowrap',
+  background: '#fee2e2',
+  color: '#b91c1c',
 }
 
 const th: React.CSSProperties = {
